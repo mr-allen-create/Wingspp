@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Wings++ Web Interpreter & Thesaurus</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --success: #4ade80;
+      --error: #f87171;
+    }
+    * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      max-width: 1100px;
+      margin-inline: auto;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 15px;
+    }
+    h1 { margin: 0; font-size: 1.5rem; color: var(--accent); }
+    button {
+      background: var(--accent);
+      color: #0f172a;
+      border: none;
+      padding: 10px 20px;
+      font-weight: bold;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.95rem;
+    }
+    button:hover { opacity: 0.9; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .panel h2 {
+      margin: 0;
+      font-size: 0.95rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    textarea {
+      width: 100%;
+      height: 220px;
+      background: #0b1120;
+      color: #e2e8f0;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      font-family: 'Consolas', 'Courier New', monospace;
+      font-size: 0.95rem;
+      resize: vertical;
+    }
+    pre {
+      margin: 0;
+      background: #0b1120;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      min-height: 100px;
+      font-family: 'Consolas', 'Courier New', monospace;
+      color: var(--success);
+      white-space: pre-wrap;
+    }
+    .error { color: var(--error); }
+    .thesaurus-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 12px;
+    }
+    .word-card {
+      background: #0b1120;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+    }
+    .word-title {
+      font-weight: bold;
+      color: var(--accent);
+      font-size: 1.05rem;
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .word-tag {
+      font-size: 0.7rem;
+      background: var(--panel);
+      color: var(--muted);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    .synonyms {
+      font-size: 0.85rem;
+      color: #cbd5e1;
+      line-height: 1.4;
+    }
+    @media (max-width: 768px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>Wings++ (.wpp) Interpreter & Thesaurus</h1>
+    <button onclick="runWingsPP()">▶ Run & Build Thesaurus</button>
+  </header>
+
+  <div class="grid">
+    <div class="panel">
+      <h2>Wings++ Source Code</h2>
+      <textarea id="code-input" spellcheck="false">Use wing.text_Io;
+program "Helloworld.wpp";
+  print.Wing("WING!");
+End</textarea>
+    </div>
+
+    <div class="panel">
+      <h2>Console Output</h2>
+      <pre id="console-output">Click "Run" to execute...</pre>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Generated Thesaurus (Keywords & String Tokens)</h2>
+    <div id="thesaurus-output" class="thesaurus-grid"></div>
+  </div>
+
+  <script>
+    // Built-in offline fallback thesaurus + live Datamuse API lookup
+    const localThesaurus = {
+      use: ["utilize", "employ", "apply", "import", "adopt", "invoke"],
+      wing: ["pinion", "feather", "appendage", "aerofoil", "flank", "flight"],
+      text: ["script", "words", "content", "passage", "string", "writing"],
+      io: ["input/output", "stream", "channel", "interface", "transfer"],
+      program: ["application", "software", "routine", "script", "module", "code"],
+      helloworld: ["greeting", "salutation", "welcome", "intro", "debut"],
+      wpp: ["wings-plus-plus", "source-file", "script"],
+      print: ["output", "display", "emit", "render", "publish", "write"],
+      end: ["terminate", "finish", "conclude", "halt", "stop", "close"]
+    };
+
+    class WingsPPInterpreter {
+      constructor(source) {
+        this.source = source;
+        this.importedPackages = new Set();
+        this.programName = null;
+        this.output = [];
+      }
+
+      execute() {
+        const lines = this.source
+          .split(/\r?\n/)
+          .map(l => l.trim())
+          .filter(l => l.length > 0 && !l.startsWith("--") && !l.startsWith("//"));
+
+        if (lines.length === 0) {
+          throw new Error("Empty Wings++ source file.");
+        }
+
+        let programStarted = false;
+        let programEnded = false;
+
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+
+          // 1. Parse package imports: Use wing.text_Io;
+          const useMatch = line.match(/^Use\s+([a-zA-Z0-9_.]+)\s*;$/i);
+          if (useMatch) {
+            this.importedPackages.add(useMatch[1].toLowerCase());
+            continue;
+          }
+
+          // 2. Parse program header: program "Helloworld.wpp";
+          const progMatch = line.match(/^program\s+"([^"]+)"\s*;$/i);
+          if (progMatch) {
+            if (programStarted) throw new Error(`Line ${i + 1}: Duplicate 'program' declaration.`);
+            this.programName = progMatch[1];
+            programStarted = true;
+            continue;
+          }
+
+          // 3. Parse block terminator: End (or End;)
+          if (/^End;?$/i.test(line)) {
+            if (!programStarted) throw new Error(`Line ${i + 1}: 'End' found before 'program' declaration.`);
+            programEnded = true;
+            break;
+          }
+
+          // 4. Parse print.Wing("...");
+          const printMatch = line.match(/^print\.Wing\(\s*"([^"]*)"\s*\)\s*;$/i);
+          if (printMatch) {
+            if (!programStarted) {
+              throw new Error(`Line ${i + 1}: 'print.Wing' must be inside a 'program' block.`);
+            }
+            if (!this.importedPackages.has("wing.text_io")) {
+              throw new Error(`Line ${i + 1}: Missing required import 'Use wing.text_Io;' for print.Wing.`);
+            }
+            this.output.push(printMatch[1]);
+            continue;
+          }
+
+          throw new Error(`Line ${i + 1}: Syntax error -> "${line}"`);
+        }
+
+        if (!programStarted) throw new Error("Missing 'program \"Name.wpp\";' declaration.");
+        if (!programEnded) throw new Error("Missing 'End' statement at end of program.");
+
+        return {
+          programName: this.programName,
+          output: this.output.join("\n")
+        };
+      }
+    }
+
+    // Extract unique words from both code syntax and string literals
+    function extractWords(source) {
+      const matches = source.match(/[a-zA-Z]+/g) || [];
+      const unique = [];
+      const seen = new Set();
+
+      for (const raw of matches) {
+        const lower = raw.toLowerCase();
+        if (!seen.has(lower)) {
+          seen.add(lower);
+          unique.push({ display: raw, key: lower });
+        }
+      }
+      return unique;
+    }
+
+    // Fetch live synonyms from Datamuse API, falling back to local dictionary
+    async function getSynonyms(wordKey) {
+      try {
+        const res = await fetch(`https://datamuse.com{encodeURIComponent(wordKey)}&max=8`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.length > 0) {
+            return {
+              source: "Live API",
+              words: data.map(item => item.word)
+            };
+          }
+        }
+      } catch (_) {
+        // Offline or blocked; fall back silently
+      }
+
+      if (localThesaurus[wordKey]) {
+        return { source: "Built-in", words: localThesaurus[wordKey] };
+      }
+
+      return { source: "None", words: ["No direct synonyms found"] };
+    }
+
+    async function runWingsPP() {
+      const code = document.getElementById("code-input").value;
+      const consoleEl = document.getElementById("console-output");
+      const thesaurusEl = document.getElementById("thesaurus-output");
+
+      // 1. Execute Wings++ Interpreter
+      try {
+        const interpreter = new WingsPPInterpreter(code);
+        const result = interpreter.execute();
+        consoleEl.classList.remove("error");
+        consoleEl.textContent = `[Running ${result.programName}]\n> ${result.output}`;
+      } catch (err) {
+        consoleEl.classList.add("error");
+        consoleEl.textContent = `Runtime / Syntax Error:\n${err.message}`;
+      }
+
+      // 2. Build Entire Thesaurus for every token in the file
+      thesaurusEl.innerHTML = "<div style='color:#94a3b8'>Generating thesaurus entries...</div>";
+      const tokens = extractWords(code);
+
+      const cards = await Promise.all(
+        tokens.map(async ({ display, key }) => {
+          const synData = await getSynonyms(key);
+          return `
+            <div class="word-card">
+              <div class="word-title">
+                <span>${display}</span>
+                <span class="word-tag">${synData.source}</span>
+              </div>
+              <div class="synonyms">${synData.words.join(", ")}</div>
+            </div>
+          `;
+        })
+      );
+
+      thesaurusEl.innerHTML = cards.join("");
+    }
+
+    // Run automatically on page load
+    window.addEventListener("DOMContentLoaded", runWingsPP);
+  </script>
+</body>
+</html>
